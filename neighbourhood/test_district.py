@@ -26,6 +26,15 @@ class ModelTests(unittest.TestCase):
         self.assertAlmostEqual(d.setback((5, 11), (20, 11), street), 3, delta=0.02)
         self.assertEqual(d.setback((20, 11), (5, 11), street), -1)
 
+    def test_a_road_before_the_sidewalk_ends_the_setback(self):
+        # A wall 1 m from a roadway, with the sidewalk only on the far side of it.
+        sidewalk = sh.STRtree([sh.box(0, 0, 30, 3)])
+        road = sh.STRtree([sh.box(0, 3, 30, 10)])
+        self.assertAlmostEqual(d.setback((5, 11), (20, 11), sidewalk, road), 1, delta=0.02)
+        self.assertAlmostEqual(d.setback((5, 11), (20, 11), sidewalk), 8, delta=0.02)
+        # A road with no sidewalk in sight makes no front.
+        self.assertEqual(d.setback((5, 11), (20, 11), sh.STRtree([sh.box(0, 40, 1, 41)]), road), -1)
+
     def test_inputs(self):
         self.assertEqual(len(d.layer("roofs")), 4128)
         self.assertEqual(len(d.layer("trees")), 15011)

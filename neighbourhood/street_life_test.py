@@ -4,7 +4,7 @@ import unittest
 import numpy as np
 import shapely as sh
 
-from neighbourhood.street_life import Line, Street, along_traffic, asphalt, bearing, one_way_lanes, park, parking, rectangle, right_of
+from neighbourhood.street_life import Line, Street, along_traffic, asphalt, bearing, clear_of, on_lane, one_way_lanes, park, parking, rectangle, right_of
 
 
 class StreetGeometryTest(unittest.TestCase):
@@ -21,6 +21,34 @@ class StreetGeometryTest(unittest.TestCase):
         x0, z0, x1, z1 = box.bounds
         self.assertAlmostEqual(x1 - x0, 1.8, delta=0.35)
         self.assertAlmostEqual(z1 - z0, 4.6, delta=0.35)
+
+    def test_a_street_of_openstreetmap_that_lies_on_the_survey_of_lanes_is_a_lane(self):
+        # The city's survey of back lanes: one lane of 5 m, 200 m long, and a street that crosses it.
+        survey = sh.box(0, -2.5, 200, 2.5)
+        self.assertTrue(on_lane([[5.0, 0.4], [195.0, -0.3]], survey))
+        self.assertFalse(on_lane([[100.0, -60.0], [100.0, 60.0]], survey))
+        # A street that only meets a lane at its end stays a street.
+        self.assertFalse(on_lane([[190.0, 0.0], [190.0, 40.0]], survey))
+
+    def test_a_back_lane_stops_at_the_walls_beside_it(self):
+        # The survey of a lane runs 0.4 m into the end of a home.
+        lane = sh.box(0, 0, 100, 5)
+        homes = np.array([sh.box(40, 4.6, 52, 15), sh.box(60, 20, 70, 30)])
+        kept = clear_of(lane, homes, sh.STRtree(homes), slack=0)
+        self.assertAlmostEqual(kept.intersection(homes[0]).area, 0, places=6)
+        # It gives up the strip of 0.4 m along the back wall, 12 m on either side of the home.
+        self.assertAlmostEqual(kept.area, lane.area - (12 + 12 + 12) * 0.4, places=6)
+        self.assertTrue(clear_of(lane, homes[1:], sh.STRtree(homes[1:])).equals(lane))
+        # With the slack of the outlines, 15 cm more.
+        self.assertAlmostEqual(clear_of(lane, homes, sh.STRtree(homes)).area, lane.area - (12.3 + 12 + 12) * 0.55, places=6)
+
+    def test_a_lane_beside_a_home_stops_at_its_side_wall_before_it_too(self):
+        # A lane along the side of a home runs 0.4 m into it, and through its front yard to the street at z = 0.
+        lane = sh.box(-5, 0, 0.4, 40)
+        homes = np.array([sh.box(0, 10, 8, 25)])
+        kept = clear_of(lane, homes, sh.STRtree(homes), slack=0)
+        self.assertAlmostEqual(kept.intersection(sh.box(0, 0, 8, 37)).area, 0, places=6)
+        self.assertAlmostEqual(kept.area, lane.area - 0.4 * 37, places=6)
 
     def test_a_way_drawn_against_its_traffic_is_turned_around(self):
         way = dict(id=1, nodes=[7, 8, 9], track=np.array([[0.0, 0.0], [5.0, 0.0], [9.0, 1.0]]), tags={"highway": "residential", "oneway": "-1", "cycleway:left": "track", "sidewalk:both": "yes"})

@@ -556,6 +556,39 @@ def islands(src):
     return kerbed, bare
 
 
+def on_lane(track, survey):
+    """Whether a way lies along the city's survey of back lanes for most of its length, whatever OpenStreetMap calls it."""
+    line = sh.LineString(track)
+    return line.length > 0 and line.intersection(survey.buffer(2)).length > 0.6 * line.length
+
+
+def clear_of(lane, houses, house_tree, reach=12, thin=1, slack=0.15):
+    """A back lane without the homes that its survey runs into: walls stand where the roofs say.
+
+    The lane also gives up the strips before, behind and beside such a home, along the lines of its walls,
+    as far as `reach`, where they are no wider than `thin`. Where such a line crosses the lane, it keeps it.
+    `slack` is the 14 cm by which the published outlines are simplified, and by which a drawn wall may
+    stand out of its roof.
+    """
+    met = house_tree.query(lane.buffer(slack), predicate="intersects")
+    if not len(met):
+        return lane
+    cuts = [house.buffer(slack, join_style="mitre") for house in houses[met]]
+    for house in houses[met]:
+        box = house.minimum_rotated_rectangle.buffer(slack, join_style="mitre")
+        corners = sh.get_coordinates(box)[:4]
+        for k in range(2):
+            a, b = corners[k], corners[k + 1]
+            side = np.hypot(*(b - a))
+            along = (b - a) / max(side, 1e-9)
+            # The box, longer by `reach` at both ends of this side, without the box itself.
+            ring = [c + along * reach * (1 if np.dot(c - a, along) > side / 2 else -1) for c in corners]
+            strip = sh.Polygon(ring).difference(box).intersection(lane)
+            wide = strip.buffer(-thin / 2, join_style="mitre").buffer(thin / 2 + 0.01, join_style="mitre")
+            cuts.append(strip.difference(wide))
+    return lane.difference(sh.union_all(cuts))
+
+
 def build(folder):
     src = Sources(folder)
     data = src.map
@@ -571,6 +604,7 @@ def build(folder):
     trunks = sh.points(np.array([t[:2] for t in data["trees"]], float))
     trunk_tree = sh.STRtree(trunks)
 
+    survey = sh.union_all([g.buffer(0) for g, _ in src.city("indicateurs-de-condition-des-ruelles", metric=True)])
     ways, lanes, drives = [], [], []
     for e in src.osm:
         t = e.get("tags", {})
@@ -580,9 +614,9 @@ def build(folder):
         if len(track) < 2 or not sh.LineString(track).intersects(src.edge):
             continue
         row = dict(id=e["id"], nodes=e["nodes"], tags=t, track=track)
-        if t["highway"] in DRIVEN:
+        if t["highway"] in DRIVEN and not on_lane(track, survey):
             ways.append(along_traffic(row))
-        elif t.get("service") == "alley":
+        elif t.get("service") == "alley" or t["highway"] in DRIVEN:
             lanes.append(row)
         elif t["highway"] == "service":
             drives.append(row)
@@ -990,7 +1024,7 @@ def build(folder):
         leafy = bool(p["amenagement_vert"]) or any(
             green[i].intersection(g).area > 0.3 * g.area for i in green_tree.query(g, predicate="intersects")
         )
-        for part in sh.get_parts(g.buffer(0).intersection(src.edge)):
+        for part in sh.get_parts(clear_of(g.buffer(0).intersection(src.edge), houses, house_tree)):
             if part.geom_type == "Polygon" and part.area > 8:
                 ring = sh.get_coordinates(part.simplify(0.08).exterior)[:-1]
                 alleys.append([int(kind != "Béton"), poor, int(leafy), [r2(*c) for c in ring]])

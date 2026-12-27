@@ -65,7 +65,11 @@ def loops(g):
     ]
 
 
-def setback(a, b, sidewalks):
+def setback(a, b, sidewalks, roads=None):
+    """How far the wall from a to b stands from the sidewalk before it, or -1 when none lies within 14 m.
+
+    A roadway that comes first ends the setback there: the sidewalk is then the one across the street.
+    """
     dx, dz = b[0] - a[0], b[1] - a[1]
     length = math.hypot(dx, dz)
     if length < 2.25:
@@ -76,9 +80,10 @@ def setback(a, b, sidewalks):
     if len(hits) == 0:
         return -1
     point = sh.Point(x, z)
-    return round(
-        min(point.distance(sidewalks.geometries[j].intersection(ray)) for j in hits), 1
-    )
+    near = lambda tree, found: min(point.distance(tree.geometries[j].intersection(ray)) for j in found)
+    walk = near(sidewalks, hits)
+    found = roads.query(ray, predicate="intersects") if roads is not None else []
+    return round(min(walk, near(roads, found)) if len(found) else walk, 1)
 
 
 def torn_down(roof, streets):
@@ -195,6 +200,14 @@ def build():
     streets = sh.STRtree(
         [g for name in ("roads", "intersections") for g, _ in layer(name)]
     )
+    # The roadways that a wall may face, without the back lanes, whose walls are no fronts.
+    roadways = sh.STRtree(
+        [
+            affine_transform(g, [1, 0, 0, -1, -E, N])
+            for g, _, kind in [*layer("roads", "CATEGORIEC"), *((g, i, "") for g, i in layer("intersections"))]
+            if kind != "Ruelle"
+        ]
+    )
     buildings = []
     for g, i, estimate, samples in layer("roofs", "height_m", "samples"):
         if torn_down(g, streets):
@@ -202,7 +215,7 @@ def build():
         shape = loops(g)
         sides = shape[0]
         x, z = local(g.centroid.x, g.centroid.y)
-        front = [setback(a, b, sidewalks) for a, b in zip(sides, sides[1:] + sides[:1])]
+        front = [setback(a, b, sidewalks, roadways) for a, b in zip(sides, sides[1:] + sides[:1])]
         props = heights.get(str(i), {})
         addresses = units.get(str(i), [])
         kind = Counter(r["use"] for r in addresses).most_common(1)
