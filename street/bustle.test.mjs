@@ -248,24 +248,40 @@ test("a car that was pushed aside finds back to its lane", () => {
   assert.equal(all.rejoin(m, x, z, headingAt(lane.drive, 34) + 3), false);
 });
 
+test("a car that stopped close to the end of its lane drives on in it", () => {
+  const all = traffic(town, dice(3));
+  const lane = town.lanes.find((l) => l.drive.long > 120);
+  const s = lane.drive.long - 8;
+  const m = all.add("car", 0, car, lane, s, 0);
+  all.leave(m);
+  const [x, z] = pointAt(lane.drive, s);
+  assert.ok(all.rejoin(m, x, z, headingAt(lane.drive, s)), "finds a lane");
+  assert.equal(m.leg.back[0], lane, "its own");
+  assert.ok(m.leg.back[1] > s && m.leg.back[1] <= lane.drive.long - 4);
+});
+
 test("the sidewalks around a place are laid out one at a time", () => {
+  // How near each street comes. The circle reaches at least the third one, where the start of an area lies on a long street.
+  const nearest = life.axes.map(([points]) => {
+    const line = path(points);
+    let least = Infinity;
+    for (let s = 0; s <= line.long; s += 25) {
+      const [x, z] = pointAt(line, s);
+      least = Math.min(least, Math.hypot(x - block[0], z - block[1]));
+    }
+    return least;
+  });
+  const reach = Math.max(95, Math.ceil([...nearest].sort((a, b) => a - b)[2]));
   const own = footways(life, town, paved, (x, z) => !post(x, z, 0.35), undefined, roadway);
-  const work = own.laid(...block, 95);
+  const work = own.laid(...block, reach);
   let parts = 0,
     step = work.next();
   for (; !step.done; step = work.next()) parts++;
   // A pause for either side of every street that comes near.
-  const close = life.axes.filter(([points]) => {
-    const line = path(points);
-    for (let s = 0; s <= line.long; s += 25) {
-      const [x, z] = pointAt(line, s);
-      if (Math.hypot(x - block[0], z - block[1]) <= 95) return true;
-    }
-    return false;
-  });
+  const close = nearest.filter((d) => d <= reach);
   assert.ok(close.length > 2, close.length + " streets");
   assert.equal(parts, 2 * close.length);
-  assert.deepEqual(step.value, feet.near(...block, 95));
+  assert.deepEqual(step.value, feet.near(...block, reach));
 });
 
 test("the ways on from a corner are worked out a sidewalk at a time", () => {

@@ -553,8 +553,9 @@ export function traffic(
       for (const lane of lanes) {
         const line = lineOf(lane, m.kind);
         const { s, off } = nearestOn(line, x, z);
-        const on = s + 7 + off * 1.5;
-        if (off > least || on > line.long - 4) continue;
+        // Close to the end of its lane, a car looks no further ahead than the lane goes.
+        const on = Math.min(s + 7 + off * 1.5, line.long - 4);
+        if (off > least || on < s + 2) continue;
         if (Math.abs(turnBetween(heading, headingAt(line, on))) > 1.1) continue;
         least = off;
         best = { lane, s: on };
